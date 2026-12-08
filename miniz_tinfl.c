@@ -140,7 +140,7 @@ extern "C"
 /* The slow path is only executed at the very end of the input buffer. */
 /* v1.16: The original macro handled the case at the very end of the passed-in input buffer, but we also need to handle the case where the user passes in 1+zillion bytes */
 /* following the deflate data and our non-conservative read-ahead path won't kick in here on this code. This is much trickier. */
-#define TINFL_HUFF_DECODE(state_index, sym, pLookUp, pTree)                                                                         \
+#define TINFL_HUFF_DECODE(state_index, fail_state, sym, pLookUp, pTree)                                                                         \
     do                                                                                                                              \
     {                                                                                                                               \
         int temp;                                                                                                                   \
@@ -167,6 +167,13 @@ extern "C"
             {                                                                                                                       \
                 temp = pTree[~temp + ((bit_buf >> code_len++) & 1)];                                                                \
             } while (temp < 0);                                                                                                     \
+        }                                                                                                                           \
+        /* A valid Huffman code has length >= 1. A zero length here means the lookup entry was never \
+           initialized (corrupted/incomplete table), so zero bits would be consumed and the decoder \
+           could emit output forever. Reject the stream as data corruption instead of looping. */  \
+        if (code_len == 0)                                                                                                          \
+        {                                                                                                                           \
+            TINFL_CR_RETURN_FOREVER(fail_state, TINFL_STATUS_FAILED);                                                               \
         }                                                                                                                           \
         sym = temp;                                                                                                                 \
         bit_buf >>= code_len;                                                                                                       \
@@ -395,7 +402,7 @@ extern "C"
                         for (counter = 0; counter < (r->m_table_sizes[0] + r->m_table_sizes[1]);)
                         {
                             mz_uint s;
-                            TINFL_HUFF_DECODE(16, dist, r->m_look_up[2], r->m_tree_2);
+                            TINFL_HUFF_DECODE(16, 55, dist, r->m_look_up[2], r->m_tree_2);
                             if (dist < 16)
                             {
                                 r->m_len_codes[counter++] = (mz_uint8)dist;
@@ -426,7 +433,7 @@ extern "C"
                     {
                         if (((pIn_buf_end - pIn_buf_cur) < 4) || ((pOut_buf_end - pOut_buf_cur) < 2))
                         {
-                            TINFL_HUFF_DECODE(23, counter, r->m_look_up[0], r->m_tree_0);
+                            TINFL_HUFF_DECODE(23, 56, counter, r->m_look_up[0], r->m_tree_0);
                             if (counter >= 256)
                                 break;
                             while (pOut_buf_cur >= pOut_buf_end)
@@ -467,6 +474,10 @@ extern "C"
                             counter = sym2;
                             bit_buf >>= code_len;
                             num_bits -= code_len;
+                            if (code_len == 0)
+                            {
+                                TINFL_CR_RETURN_FOREVER(40, TINFL_STATUS_FAILED);
+                            }
                             if (counter & 256)
                                 break;
 
@@ -490,6 +501,10 @@ extern "C"
                             }
                             bit_buf >>= code_len;
                             num_bits -= code_len;
+                            if (code_len == 0)
+                            {
+                                TINFL_CR_RETURN_FOREVER(54, TINFL_STATUS_FAILED);
+                            }
 
                             pOut_buf_cur[0] = (mz_uint8)counter;
                             if (sym2 & 256)
@@ -514,7 +529,7 @@ extern "C"
                         counter += extra_bits;
                     }
 
-                    TINFL_HUFF_DECODE(26, dist, r->m_look_up[1], r->m_tree_1);
+                    TINFL_HUFF_DECODE(26, 57, dist, r->m_look_up[1], r->m_tree_1);
                     num_extra = s_dist_extra[dist];
                     dist = s_dist_base[dist];
                     if (num_extra)

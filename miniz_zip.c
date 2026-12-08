@@ -2160,6 +2160,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
 
                 /* Calc max output size - given current output pos and block size */
                 size_t in_buf_size, out_buf_size = TINFL_LZ_DICT_SIZE - (pState->out_buf_ofs & (TINFL_LZ_DICT_SIZE - 1));
+                int inflate_decomp_flags;
 
                 if (!pState->out_blk_remain)
                 {
@@ -2183,7 +2184,18 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
 
                     /* Perform decompression */
                     in_buf_size = (size_t)pState->read_buf_avail;
-                    pState->status = tinfl_decompress(&pState->inflator, (const mz_uint8 *)pState->pRead_buf + pState->read_buf_ofs, &in_buf_size, (mz_uint8 *)pState->pWrite_buf, pWrite_buf_cur, &out_buf_size, pState->comp_remaining ? TINFL_FLAG_HAS_MORE_INPUT : 0);
+                    /* For memory-backed archives the whole member is already
+                       present in pRead_buf (the supplied window ends exactly at
+                       the member's compressed end). comp_remaining is kept at
+                       comp_size for the stored-data path's byte counting, so
+                       it must not be used here to advertise more input: doing
+                       so makes a truncated/corrupt stream that asks for another
+                       byte return NEEDS_MORE_INPUT forever with no data to read,
+                       spinning this loop at 100% CPU instead of failing. */
+                    inflate_decomp_flags = pState->comp_remaining ? TINFL_FLAG_HAS_MORE_INPUT : 0;
+                    if (pState->pZip->m_pState->m_pMem)
+                        inflate_decomp_flags &= ~TINFL_FLAG_HAS_MORE_INPUT;
+                    pState->status = tinfl_decompress(&pState->inflator, (const mz_uint8 *)pState->pRead_buf + pState->read_buf_ofs, &in_buf_size, (mz_uint8 *)pState->pWrite_buf, pWrite_buf_cur, &out_buf_size, inflate_decomp_flags);
                     pState->read_buf_avail -= in_buf_size;
                     pState->read_buf_ofs += in_buf_size;
 
